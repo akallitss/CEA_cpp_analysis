@@ -1,6 +1,7 @@
 #ifndef READ_LECROY_BINARY
 #define READ_LECROY_BINARY 1
 #include<stdio.h>
+#include<stdint.h>
 #include<vector>
 
 #pragma pack(push, 1)
@@ -74,6 +75,6 @@ typedef struct{
 
 #pragma pack(pop)
 
-int readLeCroyBinary(FILE *, wavedesc *, std::vector<double> * , std::vector<int> *);
+int readLeCroyBinary(FILE *, wavedesc *, std::vector<double> * triggerTime, std::vector<double> * triggerOffset, std::vector<int16_t> * wave);
 
 #endif

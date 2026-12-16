@@ -1,4 +1,7 @@
 #include<stdlib.h>
+#include<time.h>
+#include<string>
+#include<algorithm>
 #include<stdint.h>
 #include<string.h>
 #include<iostream>
@@ -18,8 +21,6 @@
 #include <TSystem.h>
 
 using namespace std;
-
-int ffread(unsigned short int byteOrder, void * val, unsigned int nByte, FILE * fileIn);
 
 void printWavedesc(wavedesc);
 
@@ -75,7 +76,7 @@ int main(int argc, char *argv[]){
   
   if (poolNo==0)
 	sprintf(basedatapath,"%s/GDD",DATA_PATH_NAME);
-  else
+ else
     sprintf(basedatapath,"%s/Pool%d",DATA_PATH_NAME,poolNo);
     
 //     sprintf(basedatapath,"%s",argv[3]);
@@ -90,7 +91,7 @@ int main(int argc, char *argv[]){
   if (runNo>=RUNMIN && runNo<=RUNMAX)
     {
       char afile[2000]; 
-      sprintf(afile,"%s/tmp/tmpfile.tmp",basedirname);
+      sprintf(afile,"%s/tmp/tmpfile_Run%03d_Pool%d_%d.tmp",basedirname,runNo,poolNo,(int)gSystem->GetPid());  /// unique name: jobs can run in parallel
       FILE *ftmp=fopen(afile,"w");
       if (ftmp == NULL)
 	{
@@ -117,7 +118,7 @@ int main(int argc, char *argv[]){
 	  cout<<KMAG<<"Failed to read the filename for run # "<<runNo<<" , Pool"<<srsCh<<" at "<<basedirname<<endl<<"Exiting..."<<KRESET<<endl;
 	  return -2;
 	}
-      int rtmp,dtmp;
+      int rtmp=0,dtmp=0;
       char ftypetmp[500];
       strcpy(ftypetmp,"");
       float L;
@@ -167,10 +168,10 @@ int main(int argc, char *argv[]){
   sprintf(dirname,"%s/Run%03d",basedatapath,runNo);
   
   if (runb)
-    sprintf(dirname,"%sb",dirname); 
+    strcat(dirname,"b"); 
 
   if (strlen(ftype)>1)
-    sprintf(dirname,"%s%s",dirname,ftype);
+    strcat(dirname,ftype);
   
   
   cout<<"\nSearching for files at directory: "<<dirname<<endl<<endl;
@@ -180,7 +181,7 @@ int main(int argc, char *argv[]){
   /// make sure that the file does not exist by over-writing and deleting it.
   for (int i=0;i<4;i++)
     {
-      sprintf(fname[i],"%s/tmp/files%d.txt",basedirname,i+1);
+      sprintf(fname[i],"%s/tmp/files_Run%03d_Pool%d_%d_C%d.txt",basedirname,runNo,poolNo,(int)gSystem->GetPid(),i+1);
       cout <<"    Creating file list: |"<< fname[i]<<"|"<<endl;  
       FILE *ftmp=fopen(fname[i],"w");
       if (ftmp == NULL)
@@ -237,6 +238,7 @@ int main(int argc, char *argv[]){
       {
 	if (infile[i])
 	  fclose(infile[i]);
+	remove(fname[i]);
 	if (nfiles[i] > 0) {
 	  cout <<KGRN<<"C"<<i+1<<" : found "<<nfiles[i]<<" files"<< endl;
 	  Ndetectors++;
@@ -318,44 +320,49 @@ int main(int argc, char *argv[]){
     
     /// create output rootfile    
     
-    int maxFile = 100000;
-    int offSet[4] = {0,0,0,0};
-    //     double amplC[4][1000000];
-    double *amplC[4];
+    
+    /// waveform buffers used by the output branches. They are released automatically at the end.
+    const int MAXPOINTS = 200000;
+    vector<double> amplC[4];
     for (int i=0; i<4; i++)
-    {
-      if (active[i])
-	amplC[i] = new double[200000]; 
-    }
-    int evNo;
+      if (active[i]) amplC[i].resize(MAXPOINTS);
+
+    int evNo = 0;
     int spoints[]={0,0,0,0};
     int tchan = -1;
-    FILE * file;
-    uint32_t number = 0;
+    for (int i=3; i>=0; i--)   /// first active channel: defines the event time and the number of segments
+      if (active[i]) tchan = i;
     char date[40];
     unsigned long long int epoch;
     unsigned long long int nn;
-    double dt, t1;
-    vector<double>  w1, w2, w3, w4; 
+    double dt;
         
 //     sprintf(ofname,"%s/dataTrees/Run%03d-Pool%d-%d",basedirname,runNo,poolNo,srsCh);
     sprintf(ofname,"%s/dataTrees/Run%03d-Pool%d",outdirname,runNo,poolNo);
     if (strlen(filetype.c_str())>1)
-      sprintf(ofname,"%s-%s",ofname,filetype.c_str());
+      sprintf(ofname+strlen(ofname),"-%s",filetype.c_str());
         
 //     if (runb)
 //       sprintf(basedirname,"%sb",basedirname); 
 //     if (strlen(ftype)>1)
 //       sprintf(basedirname,"%s%s",basedirname,ftype);
     
-    sprintf(ofname,"%s_%s_tree.root",ofname,rtype);
+    sprintf(ofname+strlen(ofname),"_%s_tree.root",rtype);
     cout <<KMAG<<"\n\nCreating root file "<<ofname<<endl<<endl;
     cout<<KRESET;
     
     TFile *ofile = new TFile(ofname,"RECREATE");
+    if (ofile->IsZombie())
+    {
+      cout<<KRED<<"Output file "<<ofname<<" can not be created. Exiting..."<<KRESET<<endl;
+      delete ofile;
+      return -6;
+    }
     
     
-    double t0[]={0.,0.,0.,0.};
+    double t0[]={0.,0.,0.,0.};          /// trigTime - trigOffset [s] (-1 for files with a single segment)
+    double trigTime[]={0.,0.,0.,0.};    /// time of the trigger since the first trigger of the file [s]
+    double trigOffset[]={0.,0.,0.,0.};  /// time of the first sample with respect to the trigger [s]
     double gain[]={0.,0.,0.,0.};
     double offset[]={0.,0.,0.,0.};
     double rmax[]={0.,0.,0.,0.};
@@ -368,7 +375,7 @@ int main(int argc, char *argv[]){
     sprintf(treetitle,"Raw data tree");
     int bufsize = 256000*8;
 
-    TTree tree(treename,treetitle);
+    TTree &tree = *(new TTree(treename,treetitle));   /// owned and deleted by ofile
     int npoints;
     tree.Branch("npoints", &npoints, "npoints/I",bufsize);
     tree.Branch("eventNo", &evNo, "eventNo/I",bufsize);
@@ -376,6 +383,10 @@ int main(int argc, char *argv[]){
 //     tree.Branch("t2", &t2, "t2/D");
 //     tree.Branch("t3", &t3, "t3/D");
     tree.Branch("t0", t0, "t[4]/D",bufsize);
+    /// The sampling clock is not in phase with the trigger and this phase is different for each channel!
+    /// The time of sample k of channel i with respect to the trigger is  k*dt + trigOffset[i]
+    tree.Branch("trigTime", trigTime, "trigTime[4]/D",bufsize);
+    tree.Branch("trigOffset", trigOffset, "trigOffset[4]/D",bufsize);
     tree.Branch("gain", gain, "gain[4]/D",bufsize);
     tree.Branch("offset", offset, "offset[4]/D",bufsize);
     tree.Branch("rmax", rmax, "rmax[4]/D",bufsize);
@@ -385,7 +396,7 @@ int main(int argc, char *argv[]){
     tree.Branch("dt", &dt, "dt/D",bufsize);
     tree.Branch("epoch", &epoch, "epoch/l",bufsize);
     tree.Branch("nn", &nn, "nn/l",bufsize);
-    tree.Branch("date", &date, "date/C",bufsize);
+    tree.Branch("date", date, "date/C",bufsize);
 
 //     tree.Branch("c1ampl", c1, "c1ampl[npoints]/D");
 //     tree.Branch("c2ampl", c2, "c2ampl[npoints]/D");
@@ -407,368 +418,159 @@ int main(int argc, char *argv[]){
 	
 	bname = "amplC"+channel;
 	btype = bname+"[npoints"+channel+"]/D";
-	tree.Branch(bname, &amplC[i][0], btype);
+	tree.Branch(bname, amplC[i].data(), btype);
 	//     cout<<bname<<" --- "<<btype <<endl;
       }
     cout<<KBLU<<"Start data processing...\n"<<endl;
     cout<<KRESET;
 
-    for(int ev = fnamemin; ev <= fnamemax; ev++)
+    /// Buffers for the contents of the .trc files. Declared outside the loop, so that the memory is allocated only once.
+    wavedesc desc[4];
+    vector<double> triggerTime[4], triggerOffset[4];
+    vector<int16_t> wave[4];
+    int errorcode = 0;
+
+    for(int ev = fnamemin; ev <= fnamemax && errorcode==0; ev++)
       {
-	int skipfile = 0;
-	FILE *inf[4];
+	/// open the files of all the channels. If one is missing skip this file number for all of them.
+	FILE *inf[4]={NULL,NULL,NULL,NULL};
+	bool skipfile = false;
 	for (int ci=0;ci<4;ci++)
 	{
-	  
 	  if (!active[ci]) continue;
-	  
-	  sprintf(fnametmp,"%s/C%d%s%05d.trc",dirname,ci+1,namebase,ev+fileoffset[ci]);
-	  
-	  inf[ci]=fopen(fnametmp,"r"); 
-	  if(!(inf[ci]) ) 
-	    { // file couldn't be opened
-	      cerr <<KRED<< "Error: "<< fnametmp<<" file could not be opened. Skipping files # "<< ev <<" !!!" << endl;
-	      cerr<<KRESET;
-	      skipfile = 1;
-	      break;    /// this is for ci loop 
-	    }
-	  else 
-	    fclose(inf[ci]);
+	  snprintf(fnametmp,sizeof(fnametmp),"%s/C%d%s%05d.trc",dirname,ci+1,namebase,ev+fileoffset[ci]);
+	  inf[ci]=fopen(fnametmp,"rb");
+	  if (inf[ci]==NULL)
+	  {
+	    cerr <<KRED<< "Error: "<< fnametmp<<" file could not be opened. Skipping files # "<< ev <<" !!!" <<KRESET<< endl;
+	    skipfile = true;
+	    break;
+	  }
 	}
-	if (skipfile) 
+
+	for (int ci=0;ci<4;ci++)
+	{
+	  if (inf[ci]==NULL) continue;
+	  if (!skipfile && errorcode==0)
+	  {
+	    int tmp = readLeCroyBinary(inf[ci], &desc[ci], &triggerTime[ci], &triggerOffset[ci], &wave[ci]);
+	    if (tmp!=0)
+	    {
+	      cerr <<KMAG<< "Unknown format or incomplete file: C"<<ci+1<<" , file # "<<ev+fileoffset[ci]<<" , error "<< tmp <<KRESET<< endl;
+	      errorcode = 1;
+	    }
+	  }
+	  fclose(inf[ci]);
+	}
+	if (errorcode) break;
+	if (skipfile)
 	{
 	  cout<<KRED<<"Skipping files "<<ev<<"..."<<KRESET<<endl;
 	  continue;
 	}
 
-  
-    
-	char fileName[1000];
-    
-    skipfile = 0;
-    wavedesc desc1;
-    vector<double> triggerTime1;
-    vector<int> wave1;
-    if (active[1-1])
+	/// all the channels must come from the same acquisition
+	const wavedesc &ref = desc[tchan];
+	for (int ci=0;ci<4;ci++)
 	{
-	  sprintf(fileName, "%s/C%d%s%05d.trc",dirname,1,namebase,ev+fileoffset[0]);
-// 	  fprintf(stderr, "file: %s\n", fileName);
-	  if((file = fopen(fileName, "r")) == NULL)
-	    {
-	      cout<<KRED<<"faled to open "<<fileName<<KRESET<<endl;
-	      return 1;
-	    }
-	  if(int tmp = readLeCroyBinary(file, &desc1, &triggerTime1, &wave1))
+	  if (!active[ci]) continue;
+	  const wavedesc &d = desc[ci];
+	  if (d.trigger_time_Y != ref.trigger_time_Y || d.trigger_time_M != ref.trigger_time_M || d.trigger_time_D != ref.trigger_time_D
+	   || d.trigger_time_h != ref.trigger_time_h || d.trigger_time_m != ref.trigger_time_m || fabs(d.trigger_time_s - ref.trigger_time_s) > 1.e-3
+	   || d.wave_array_count != ref.wave_array_count || d.subarray_count != ref.subarray_count || d.horizontal_interval != ref.horizontal_interval)
 	  {
-	    cerr <<KMAG<< "Unknown format: "<< tmp << endl <<KRESET<< endl;
-	    return 1;
+	    cerr <<KRED<< "Not compatible files: C"<<tchan+1<<" and C"<<ci+1<<" , file # "<<ev<<KRESET<< endl;
+	    errorcode = 1;
 	  }
-
-  // 	printWavedesc(desc1);
-	  gain[0] = desc1.vertical_gain;
-	  offset[0] = desc1.vertical_offset;
-	  rmax[0] = desc1.max_value*gain[0]-offset[0];
-	  rmin[0] = desc1.min_value*gain[0]-offset[0];
-      channelCoupling[0] = desc1.vert_coupling;
-	  fclose(file);
-	}
-
-	wavedesc desc2;
-	vector<double> triggerTime2;
-	vector<int> wave2;
-	if (active[2-1])
-	{
-	  sprintf(fileName, "%s/C%d%s%05d.trc",dirname,2,namebase,ev+fileoffset[1]);
-// 	  fprintf(stderr, "file: %s\n", fileName);
-	  if((file = fopen(fileName, "r")) == NULL)
-	    {return 1;}
-	  if(int tmp = readLeCroyBinary(file, &desc2, &triggerTime2, &wave2))
+	  gain[ci] = d.vertical_gain;
+	  offset[ci] = d.vertical_offset;
+	  rmax[ci] = d.max_value*gain[ci]-offset[ci];
+	  rmin[ci] = d.min_value*gain[ci]-offset[ci];
+	  channelCoupling[ci] = d.vert_coupling;
+	  spoints[ci] = d.wave_array_count/d.subarray_count;
+	  if (spoints[ci] > MAXPOINTS)
 	  {
-	    cerr <<KMAG<< "Unknown format: "<< tmp << endl << endl<<KRESET;
-//             skipfile = 2;
- 	    return 1;
+	    cerr <<KRED<< "Too many points per waveform: "<<spoints[ci]<<" > "<<MAXPOINTS<<KRESET<< endl;
+	    errorcode = 1;
 	  }
-  // 	printWavedesc(desc2);
-	  gain[1] = desc2.vertical_gain;
-	  offset[1] = desc2.vertical_offset;
-	  rmax[1] = desc2.max_value*gain[1]-offset[1];
-	  rmin[1] = desc2.min_value*gain[1]-offset[1];
-      channelCoupling[1] = desc2.vert_coupling;
-	  fclose(file);
 	}
-	
-	wavedesc desc3;
-	vector<double> triggerTime3;
-	vector<int> wave3;
-	if (active[3-1])
-	{
-	  sprintf(fileName, "%s/C%d%s%05d.trc",dirname,3,namebase,ev+fileoffset[2]);
-	  //fprintf(stderr, "file: %s\n", fileName);
-	  if((file = fopen(fileName, "r")) == NULL){
-	    return 1;
-	  }
-	  if(int tmp = readLeCroyBinary(file, &desc3, &triggerTime3, &wave3)){
-	    cerr <<KMAG<< "Unknown format: "<< tmp << endl <<KRESET<< endl;
-	    return 1;
-	  }
-// 	  printWavedesc(desc3);
-	  gain[2] = desc3.vertical_gain;
-	  offset[2] = desc3.vertical_offset;
-// 	  cout << "MAX = "<<desc3.max_value*gain[2]-offset[2]<<endl;
-// 	  cout << "MIN = "<<desc3.min_value*gain[2]-offset[2]<<endl;
-// 	  cout << "FULL RANGE = "<<(desc3.max_value)*gain[2]-offset[2] - (desc3.min_value)*gain[2]-offset[2] <<" = "<<(desc3.max_value*gain[2]-offset[2] - desc3.min_value*gain[2]-offset[2])/8 <<" per div"<<endl;
-	  rmax[2] = desc3.max_value*gain[2]-offset[2];
-	  rmin[2] = desc3.min_value*gain[2]-offset[2];
-      channelCoupling[2] = desc3.vert_coupling;
-	  fclose(file);
-	}
-	
-	wavedesc desc4;
-	vector<double> triggerTime4;
-	vector<int> wave4;
-	if (active[4-1])
-	{
-	  sprintf(fileName, "%s/C%d%s%05d.trc",dirname,4,namebase,ev+fileoffset[3]);
-	  //fprintf(stderr, "file: %s\n", fileName);
-	  if((file = fopen(fileName, "r")) == NULL){
-	    return 1;
-	  }
-	  if(int tmp = readLeCroyBinary(file, &desc4, &triggerTime4, &wave4)){
-	    cerr <<KMAG<< "Unknown format: "<< tmp << endl <<KRESET<< endl;
-	    return 1;
-	  }
-	  //printWavedesc(desc4);
-	  gain[3] = desc4.vertical_gain;
-	  offset[3] = desc4.vertical_offset;
-	  rmax[3] = desc4.max_value*gain[3]-offset[3];
-	  rmin[3] = desc4.min_value*gain[3]-offset[3];
-      channelCoupling[3] = desc4.vert_coupling;
-	  fclose(file);
-	}
-	
-    if (skipfile>0)
-    {
-        cout<< "Skipping event "<<ev <<" due to channel"<<skipfile<<endl;
-        continue;
-    }
-  
-//       1 with 2
-      if (active[1-1] && active[2-1])
-	if((int)desc1.trigger_time_Y != (int)desc2.trigger_time_Y || (int)desc1.trigger_time_M != (int)desc2.trigger_time_M || (int)desc1.trigger_time_D != (int)desc2.trigger_time_D || (int)desc1.trigger_time_h != (int)desc2.trigger_time_h || (int)desc1.trigger_time_m != (int)desc2.trigger_time_m || fabs(desc1.trigger_time_s - desc2.trigger_time_s) > 1.e-3){
-	  cerr <<KRED<< "Not compatible files 1" << endl << endl;
-	  return 1;
-	}
-      
-//       1 with 3
-      if (active[1-1] && active[3-1])
-	if((int)desc1.trigger_time_Y != (int)desc3.trigger_time_Y || (int)desc1.trigger_time_M != (int)desc3.trigger_time_M || (int)desc1.trigger_time_D != (int)desc3.trigger_time_D || (int)desc1.trigger_time_h != (int)desc3.trigger_time_h || (int)desc1.trigger_time_m != (int)desc3.trigger_time_m || fabs(desc1.trigger_time_s - desc3.trigger_time_s) > 1.e-3){
-	  cerr <<KRED<< "Not compatible files 2" << endl << endl;
-	  return 1;
-	}
-     
-//       1 with 4
-      if (active[1-1] && active[4-1])
-	if((int)desc1.trigger_time_Y != (int)desc4.trigger_time_Y || (int)desc1.trigger_time_M != (int)desc4.trigger_time_M || (int)desc1.trigger_time_D != (int)desc4.trigger_time_D || (int)desc1.trigger_time_h != (int)desc4.trigger_time_h || (int)desc1.trigger_time_m != (int)desc4.trigger_time_m || fabs(desc1.trigger_time_s - desc4.trigger_time_s) > 1.e-3){
-	  cerr <<KRED<< "Not compatible files 3" << endl << endl;
-	  return 1;
-	}
+	if (errorcode) break;
 
-//       2 with 3
-      if (active[2-1] && active[3-1])
-	if((int)desc3.trigger_time_Y != (int)desc2.trigger_time_Y || (int)desc3.trigger_time_M != (int)desc2.trigger_time_M || (int)desc3.trigger_time_D != (int)desc2.trigger_time_D || (int)desc3.trigger_time_h != (int)desc2.trigger_time_h || (int)desc3.trigger_time_m != (int)desc2.trigger_time_m || fabs(desc3.trigger_time_s - desc2.trigger_time_s) > 1.e-3){
-	  cerr <<KRED<< "Not compatible files 2 3" << endl << endl;
-	  return 1;
-	}
-      
-//       1 with 2
-      if (active[1-1] && active[2-1])
-	if(desc1.wave_array_count != desc2.wave_array_count || desc1.subarray_count != desc2.subarray_count || desc1.horizontal_interval != desc2.horizontal_interval){
-	  cerr <<KRED<< "Not compatible files 4" << endl << endl;
-	  return 1;
-	}
-      
-//       2 with 3
-      if (active[2-1] && active[3-1])
-	if(desc2.wave_array_count != desc3.wave_array_count || desc2.subarray_count != desc3.subarray_count || desc2.horizontal_interval != desc3.horizontal_interval){
-	  cerr <<KRED<< "Not compatible files 5" << endl << endl;
-	  return 1;
-	}
-      
-//       1 with 4
-      if (active[1-1] && active[4-1])
-	if(desc1.wave_array_count != desc4.wave_array_count || desc1.subarray_count != desc4.subarray_count || desc1.horizontal_interval != desc4.horizontal_interval){
-	  cerr <<KRED<< "Not compatible files 6" << endl << endl;
-	  return 1;
-	}
-//       fstream fout;
-//       fout.open("run1.dat",ios::out);
+	const int II = ref.subarray_count; /// number of events per file! == SEGMENTS
+	npoints = spoints[tchan];
+	dt = ref.horizontal_interval;
 
-	int II=0;
-	if (active[0]) {
-	  II = desc1.subarray_count; /// it is the number of events per file! == SEGMENTS. Use the first active channel to determine!
-	  tchan = 0;
-	}
-	else if (active[1]) {
-	  II = desc2.subarray_count; 
-	  tchan = 1;
-	}
-	else if (active[2]) {
-	  II = desc3.subarray_count; 
-	  tchan = 2;
-	}
-	else if (active[3]) {
-	  II = desc4.subarray_count; 
-	  tchan = 3;
-	}
-	else {
-	  cout <<KRED<<"No active channel found!"<<endl;
-	  return (-5);
-	}
-//       cout<<KRESET;
-// 	cout <<"file "<<ev<<  "event"<<evNo<< "II = "<<II << endl;
-	
+	/// date and time of the first trigger: the same for all the events of the file
+	sprintf(date, "%04d/%02d/%02d_%02d:%02d:%02d", (int)ref.trigger_time_Y, (int)ref.trigger_time_M, (int)ref.trigger_time_D, (int)ref.trigger_time_h, (int)ref.trigger_time_m, (int)ref.trigger_time_s);
+	date[19] = 0;
+	struct tm tim;
+	memset(&tim,0,sizeof(tim));
+	strptime(date, "%Y/%m/%d_%H:%M:%S", &tim);
+	tim.tm_isdst = -1;   /// let mktime find out if it is summer time
+	epoch = (unsigned long long int) mktime(&tim);
+	epoch = epoch - rootConv + unixConv;//to pass from root times to unix time
+	double intpart;
+	const double secfile = modf(ref.trigger_time_s,&intpart) + ref.horizontal_offset;
+
 	for(int ii = 0; ii < II; ii++)
 	  {
-	    int chk = 0;
-	    int bit = 0;
-	    number = 0;
-
-	    if (II>1)
+	    for (int ci=0;ci<4;ci++)
 	    {
-	      if (active[0])
-		t0[0] = triggerTime1[ii];
-	      if (active[1])
-		t0[1] = triggerTime2[ii];
-	      if (active[2])
-		t0[2] = triggerTime3[ii];
-	      if (active[3])
-		t0[3] = triggerTime4[ii];
-	    }
-	    else
-	      for (int ci=0;ci<4;ci++)
-		t0[ci]=-1;
-	      
-	    double intpart;
-	    double sec;
+	      if (!active[ci])
+	      {
+	        if (II<=1) t0[ci] = -1;
+	        continue;
+	      }
+	      trigTime[ci] = triggerTime[ci][ii];
+	      trigOffset[ci] = triggerOffset[ci][ii];
+	      t0[ci] = II>1 ? trigTime[ci] - trigOffset[ci] : -1;
 
-	    switch (tchan) {
-	      case 0: sprintf(date, "%04d/%02d/%02d_%02d:%02d:%02d", (int)desc1.trigger_time_Y, (int)desc1.trigger_time_M, (int)desc1.trigger_time_D, (int)desc1.trigger_time_h, (int)desc1.trigger_time_m, (int)desc1.trigger_time_s); 
-		      dt = desc1.horizontal_interval;
-		      sec = modf(desc1.trigger_time_s,&intpart) + desc1.horizontal_offset;
-		      break;
-	      case 1: sprintf(date, "%04d/%02d/%02d_%02d:%02d:%02d", (int)desc2.trigger_time_Y, (int)desc2.trigger_time_M, (int)desc2.trigger_time_D, (int)desc2.trigger_time_h, (int)desc2.trigger_time_m, (int)desc2.trigger_time_s); 
-		      dt = desc2.horizontal_interval;
-		      sec = modf(desc2.trigger_time_s,&intpart) + desc2.horizontal_offset;
-		      break;
-	      case 2: sprintf(date, "%04d/%02d/%02d_%02d:%02d:%02d", (int)desc3.trigger_time_Y, (int)desc3.trigger_time_M, (int)desc3.trigger_time_D, (int)desc3.trigger_time_h, (int)desc3.trigger_time_m, (int)desc3.trigger_time_s);
-		      dt = desc3.horizontal_interval;
-		      sec = modf(desc3.trigger_time_s,&intpart) + desc3.horizontal_offset;
-		      break;
-	      case 3: sprintf(date, "%04d/%02d/%02d_%02d:%02d:%02d", (int)desc4.trigger_time_Y, (int)desc4.trigger_time_M, (int)desc4.trigger_time_D, (int)desc4.trigger_time_h, (int)desc4.trigger_time_m, (int)desc4.trigger_time_s);
-		      dt = desc4.horizontal_interval;
-		      sec = modf(desc4.trigger_time_s,&intpart) + desc4.horizontal_offset;
-		      break;
-	      default: return (-5);
+	      const int16_t *w = wave[ci].data() + (size_t)ii*spoints[ci];
+	      double *ampl = amplC[ci].data();
+	      const float vgain = desc[ci].vertical_gain;
+	      const float voffset = desc[ci].vertical_offset;
+	      for(int kk = 0; kk < spoints[ci]; kk++)
+	        ampl[kk] = w[kk]*vgain - voffset;
 	    }
-	      
-	    date[19] = 0;
-	    struct tm tim;
-	    strptime(date, "%Y/%m/%d_%H:%M:%S", &tim);
-	    time_t tepoch = mktime(&tim);
-	    strptime(date, "%Y/%m/%d_%H:%M:%S", &tim);
-	    tepoch = mktime(&tim);
-	    
-	    sec += t0[tchan];  /// here we add the DT of the extra segments!!!!!!  Use the time of the first active segment
 
-	    epoch = (unsigned long long int) tepoch;
-	    epoch = epoch - rootConv + unixConv;//to pass from root times to unix time
+	    double sec = secfile + t0[tchan];  /// here we add the DT of the extra segments!!!!!!  Use the time of the first active segment
 	    nn = (unsigned long long int) (sec*1e9);//to pass it to ns
 
-	    w1.clear();
-	    w2.clear();
-	    w3.clear();
-	    w4.clear();
-	  
-	    if (active[0]){
-	      spoints[0] = desc1.wave_array_count/desc1.subarray_count;
-	      for(int kk = 0; kk < spoints[0]; kk++){
-		w1.push_back(wave1[kk + ii*spoints[0]]*desc1.vertical_gain - desc1.vertical_offset);
-		amplC[0][kk]=w1[kk];
-	      }
-	    }
-	    if (active[1]){
-	      spoints[1] = desc2.wave_array_count/desc2.subarray_count;
-	      for(int kk = 0; kk < spoints[1]; kk++){
-		w2.push_back(wave2[kk + ii*spoints[1]]*desc2.vertical_gain - desc2.vertical_offset);
-		amplC[1][kk]=w2[kk];
-	      }
-	    }
-	    if (active[2]){
-	      spoints[2] = desc3.wave_array_count/desc3.subarray_count;
-	      for(int kk = 0; kk < spoints[2]; kk++){
-		w3.push_back(wave3[kk + ii*spoints[2]]*desc3.vertical_gain - desc3.vertical_offset);
-		amplC[2][kk]=w3[kk];
-	      }
-	    }
-	    if (active[3]){
-	      spoints[3] = desc4.wave_array_count/desc4.subarray_count;
-	      for(int kk = 0; kk < spoints[3]; kk++){
-		w4.push_back(wave4[kk + ii*spoints[3]]*desc4.vertical_gain - desc4.vertical_offset);
-		amplC[3][kk]=w4[kk];
-	      }
-	    }
-	    npoints = spoints[tchan];
-// 	    spoints[0] = desc1.wave_array_count/desc1.subarray_count;
-// 	    spoints[1] = desc2.wave_array_count/desc2.subarray_count;
-// 	    spoints[2] = desc3.wave_array_count/desc3.subarray_count;
-// 	    spoints[3] = desc4.wave_array_count/desc4.subarray_count;
-
-	    if ( (npoints > 800 && ev %1 ==0 && evNo % 400 == 0) ){
-	     cout<<KGRN<<"File:"<<setw(4)<<ev<<"/"<<nfilestot<<"  event:"<< setw(5)<<evNo<<" frame: "<< setw(3)<<ii<<"/"<<II<<"  "<<endl;
-// 	     cout<<KGRN<<"File: "<<ev<<"/"<<nfilestot<<"  event: "<<evNo<<" frame: "<<ii<<"/"<<II<<"  "<<flush;
-// 	              <<" nsamples = "<<npoints  <<"  "<<date<<" , epoch = "<<epoch<<" , nn = "<<nn<<" , sec = "<< sec <<" , t0 = "<< t0[tchan]<<tchan<<KRESET<<flush;;
-// 	     cout<<flush<<flush<<flush<<flush<<flush<<flush<<flush<<flush<<flush<<flush<<flush<<flush;
-// 	     gSystem->Sleep(100);
-//     int nsec = 5;
-//     for (int i=0;i<nsec;i++)
-//     {
-//       cout<<"\rexit in "<<nsec-i<<"... "<<flush;
-//       gSystem->Sleep(400);
-//     }
-//     cout<<"\ndone!"<<endl;
-	     for (int j=0;j<4;j++){
-	       if (active[j]){
-		// cout <<"Channel C" <<j+1<< " : R_max = "<<rmax[j]<<" \t"  << " R_min = "<<rmin[j]<<endl;
-		// cout << "\tFULL RANGE = "<<rmax[j]-rmin[j] <<" V  ==>  "<<(rmax[j]-rmin[j])/8*1000 <<"mV / div"<<endl;
-	       }
-	     }
-	   }
-	   if (evNo==10) 
-	   {
-	      cout<<KYEL;  
-	      cerr<<KYEL<<endl;;  
+	    if (npoints > 800 && evNo % 400 == 0)
+	      cout<<KGRN<<"File:"<<setw(4)<<ev<<"/"<<nfilestot<<"  event:"<< setw(5)<<evNo<<" frame: "<< setw(3)<<ii<<"/"<<II<<"  "<<endl;
+	    if (evNo==10)
+	    {
+	      cout<<KYEL;
+	      cerr<<KYEL<<endl;
 	      tree.OptimizeBaskets(100000000,1.1,"d" );
 	      cout<<KRESET;
-	   }
-	   tree.Fill();
-	   evNo++;
-
-	    // //             cout << "\n\n";
-	    //fprintf(stdout, "%s %.3lf %llu\n", date, epoch+t1, nn);
+	    }
+	    if (tree.Fill() < 0)
+	    {
+	      cerr <<KRED<< "Error while writing event "<<evNo<<" in "<<ofname<<" . Disk full?"<<KRESET<< endl;
+	      errorcode = 2;
+	      break;
+	    }
+	    evNo++;
 	  }//for ii, events per file
-	//       fout.close();
       }//end for ev
-    int tstt;
-   
+
     cout<<KRESET<<endl;
-    ofile->Write("",TObject::kOverwrite);
-//     if (evNo<50000)
-//     {
-//       tree.OptimizeBaskets();
-//       ofile->Write("",TObject::kOverwrite);
-// //       cout<<"type a number to exit!!!"<<endl;
-// //       cin>>tstt;
-//     }
+    /// always close the file properly, also after an error, so that the events converted so far are not lost
+    if (ofile->Write("",TObject::kOverwrite) <= 0 || ofile->TestBit(TFile::kWriteError))
+    {
+      cerr <<KRED<< "Error while writing "<<ofname<<KRESET<< endl;
+      errorcode = 2;
+    }
+    ofile->Close();   /// deletes also the tree
+    delete ofile;
+
+    if (errorcode)
+    {
+      cerr <<KRED<< "\nATTENTION!!! The conversion stopped after "<<evNo<<" events, because of the error above. The file "<<ofname<<" is INCOMPLETE!"<<KRESET<< endl;
+      return errorcode;
+    }
+    cout<<KGRN<<evNo<<" events converted"<<KRESET<<endl;
     cerr <<flush<<"\rDone\n";
     cout<<KRESET<<endl;
 
@@ -786,94 +588,68 @@ int main(int argc, char *argv[]){
     cout<<"\nBye!"<<endl;
     sprintf(command,"cd %s/Bin2Tree \n",CODEDIR);
 //     cout<<"Executing "<<command<<endl;
-//     if (evNo>=50000)
-//     {
-//       ofile->Write("",TObject::kOverwrite);
-//     }
     return 0;
 }
 
-int readLeCroyBinary(FILE * file, wavedesc * desc, vector<double> * triggerTime, vector<int> * wave){
-    wavedesc header;
-//  cout<<"--------------------------> 1"<<endl;   
-    uint8_t tmp[9];
-    do{
-        if(fread(tmp, 8, 1, file) != 1) return 1;
-        tmp[8] = 0;
-        fseek(file, -7, SEEK_CUR);
-    } while(strcmp((char*)tmp, "WAVEDESC") != 0);
-    fseek(file, -1, SEEK_CUR);
-//  cout<<"--------------------------> 1"<<endl;   
+/// Reads one LeCroy .trc file. Returns 0 if everything is OK.
+///   triggerTime   : time of each trigger since the first one [s]
+///   triggerOffset : time of the first sample of each segment with respect to its trigger [s]
+///   wave          : the ADC values of all the segments, one after the other
+/// The arrays are read in blocks and the vectors keep their memory from file to file.
+int readLeCroyBinary(FILE * file, wavedesc * desc, vector<double> * triggerTime, vector<double> * triggerOffset, vector<int16_t> * wave){
+    /// the WAVEDESC block starts after a short header ("#9000000000")
+    char start[1024];
+    const size_t nstart = fread(start, 1, sizeof(start), file);
+    const char name[] = "WAVEDESC";
+    const char *found = search(start, start+nstart, name, name+8);
+    if (found == start+nstart) return 1;
+    const long posWavedesc = found - start;
+
     //BEGIN OF WAVEDESC BLOCK
-    if(fread(&header, sizeof(wavedesc), 1, file) != 1) return 2;
-    *desc = (wavedesc)header;
+    if (fseek(file, posWavedesc, SEEK_SET) != 0) return 2;
+    if (fread(desc, sizeof(wavedesc), 1, file) != 1) return 2;
+    if (desc->comm_order1 != 1) return 7;   /// only little endian files (COMM_ORDER = LOFIRST) are supported
+    if (desc->subarray_count < 1 || desc->wave_array_count < desc->subarray_count) return 8;
     //END OF WAVEDESC BLOCK
-    
-    //BEGIN OF USERTEXT BLOCK
-    fseek(file, header.user_text, SEEK_CUR);
-    //END OF USERTEXT BLOCK
-    
-    //BEGIN OF TRIGTIME ARRAY BLOCK
-    for(int ii = 0; ii < header.subarray_count && header.subarray_count > 1; ii++){
-        double val0, val1;
-        if(ffread(header.comm_order1, &val0, 8, file) != 1) return 3;
-        if(ffread(header.comm_order1, &val1, 8, file) != 1) return 4;
-        triggerTime -> push_back(val0 - val1);
-//  	cout<<ii+1<<" triggers found"<<endl;
+
+    const size_t nseg = desc->subarray_count;
+    const size_t npts = desc->wave_array_count;
+
+    //BEGIN OF TRIGTIME ARRAY BLOCK: pairs of (trigger time, trigger offset). It exists only for files with many segments
+    triggerTime->resize(nseg);
+    triggerOffset->resize(nseg);
+    const long posTrigtime = posWavedesc + (long)desc->wave_descriptor + desc->user_text;
+    if (nseg > 1) {
+        if ((size_t)desc->trigtime_array < nseg*2*sizeof(double)) return 3;
+        vector<double> pairs(2*nseg);
+        if (fseek(file, posTrigtime, SEEK_SET) != 0) return 3;
+        if (fread(pairs.data(), sizeof(double), 2*nseg, file) != 2*nseg) return 4;
+        for (size_t ii = 0; ii < nseg; ii++) {
+            (*triggerTime)[ii] = pairs[2*ii];
+            (*triggerOffset)[ii] = pairs[2*ii+1];
+        }
+    }
+    else {
+        (*triggerTime)[0] = 0.;
+        (*triggerOffset)[0] = desc->horizontal_offset;
     }
     //END OF TRIGTIME ARRAY BLOCK
-    
-    //BEGIN OF RISTIME ARRAY BLOCK
-    fseek(file, header.ris_time_array, SEEK_CUR);
-    //END OF RISTIME ARRAY BLOCK
-    
-    //BEGIN OF DATA_ARRAY_1 ARRAY BLOCK
-    for(int ii = 0; ii < header.wave_array_count; ii++){
-        int comm_type;
-        header.comm_order1 == 1 ? comm_type = header.comm_type1 : comm_type = header.comm_type2;
-        switch(comm_type){
-            case 0:
-                int8_t val0;
-                if(ffread(header.comm_order1, &val0, comm_type + 1, file) != 1) return 5;
-                //if(fread(&val0, comm_type + 1, 1, file) != 1) return 1;
-                wave -> push_back((int)val0);
-                break;
-            case 1:
-                int16_t val1;
-                if(ffread(header.comm_order1, &val1, comm_type + 1, file) != 1) return 6;
-                //if(fread(&val1, comm_type + 1, 1, file) != 1) return 1;
-                wave -> push_back((int)val1);
-                break;
-        }
-    }
-    //END OF DATA_ARRAY_1 ARRAY BLOCK
-    
-    //BEGIN OF DATA_ARRAY_2 ARRAY BLOCK
-    fseek(file, header.wave_array_2, SEEK_CUR);
-    //END OF DATA_ARRAY_2 ARRAY BLOCK
-    
-    return 0;
-}
 
-int ffread(unsigned short int byteOrder, void * val, unsigned int nByte, FILE * fileIn){
-    const uint16_t one = 1;
-    uint8_t ii;
-    uint8_t * cc;
-    uint8_t * tmp;
-    if(fread(val, nByte, 1, fileIn) != 1) return -1;
-    if(* ((uint8_t *)(&one)) == byteOrder) return 1;
-    else{
-        cc = (uint8_t *)val;
-        tmp = (uint8_t *)malloc(nByte);
-        for(ii = 0; ii < nByte; ii++){
-            tmp[ii] = cc[ii];
-        }
-        for(ii = 0; ii < nByte; ii++){
-            cc[ii] = tmp[nByte - ii - 1];
-        }
-        free(tmp);
-        return 0;
+    //BEGIN OF DATA_ARRAY_1 ARRAY BLOCK
+    if (fseek(file, posTrigtime + desc->trigtime_array + desc->ris_time_array, SEEK_SET) != 0) return 5;
+    wave->resize(npts);
+    if (desc->comm_type1 == 1) {        /// 16 bit samples
+        if (fread(wave->data(), sizeof(int16_t), npts, file) != npts) return 6;
     }
+    else if (desc->comm_type1 == 0) {   /// 8 bit samples
+        vector<int8_t> bytes(npts);
+        if (fread(bytes.data(), sizeof(int8_t), npts, file) != npts) return 6;
+        copy(bytes.begin(), bytes.end(), wave->begin());
+    }
+    else return 9;
+    //END OF DATA_ARRAY_1 ARRAY BLOCK
+
+    return 0;
 }
 
 void printWavedesc(wavedesc desc){
