@@ -542,6 +542,8 @@ cout<<"________________++_________________" << endl;
 
   branch = tree->GetBranch("disttonextcluster");
   branch->SetAddress(&disttonextcluster[0][0]);
+  branch = tree->GetBranch("totchargenextcluster");
+  branch->SetAddress(&totchargenextcluster[0][0]);
  
 
   branch = tree->GetBranch("bslC");
