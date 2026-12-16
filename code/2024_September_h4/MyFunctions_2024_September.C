@@ -1860,6 +1860,10 @@ double Xpoint_linear_interpolation(double *arr, double dt, PEAKPARAM *par)
 }
 
 
+double get_sigmoid_plus_offset_time_point(double y, double x0, double k, double a, double c) {
+  return x0 - (1. / k) * TMath::Log(a / (y - c) - 1.);
+}
+
 bool TimeSigmoid(int maxpoints, double *arr, double dt, PEAKPARAM *par, int evNo, double sig_shift, int tshift)
 {
         //cout<<MAGENTA<<"Preparing for Sigmoind Fit" <<endlr;
@@ -2001,16 +2005,22 @@ bool TimeSigmoid(int maxpoints, double *arr, double dt, PEAKPARAM *par, int evNo
         }
       }
 
-      par->tfit20 =  sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.2*par->ampl-sig_pars[3])-1.)));
+      // use the fitted parameters (sig_pars holds only the starting values)
+      double a = par->sigmoidR[0], x0 = par->sigmoidR[1], k = par->sigmoidR[2], c = par->sigmoidR[3];
+      par->tfit20 = get_sigmoid_plus_offset_time_point(0.2 * par->ampl, x0, k, a, c);
       par->chi2_sigmoid = sig_fit->GetChisquare();
       //Calculate the rise time using the 10% and 90% points of the sigmoid fit
-      par->t10 = sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.1*par->ampl-sig_pars[3])-1.)));
-      par->t90 = sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.9*par->ampl-sig_pars[3])-1.)));
+      par->t10 = get_sigmoid_plus_offset_time_point(0.1 * (par->ampl - c) + c, x0, k, a, c);
+      par->t90 = get_sigmoid_plus_offset_time_point(0.9 * (par->ampl - c) + c, x0, k, a, c);
       par->risetime = par->t90 - par->t10;
 
       //calculate the rise charge of the fit using the integral of the sigmoid fit for the rise time
       
-      par->risecharge = sig_fit->Integral(par->t10, par->t90) - par->risetime*sig_fit->GetParameter(3);
+      if (isnan(par->t10) || isnan(par->t90)) {
+        par->risecharge = -9999;
+      } else {
+        par->risecharge = sig_fit->Integral(par->t10, par->t90) - par->risetime*sig_fit->GetParameter(3);
+      }
 #ifdef DEBUGMSG
   cout << "chi2 sigmoid " << par->chi2_sigmoid << endl;
 
@@ -2244,14 +2254,20 @@ bool TimeSigmoidMCP(int maxpoints, double *arr, double dt, PEAKPARAM *par, int e
 
 
 #endif
-    par->tfit20 =  sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.2*par->ampl-sig_pars[3])-1.)));
+    // use the fitted parameters (sig_pars holds only the starting values)
+    double a = par->sigmoidR[0], x0 = par->sigmoidR[1], k = par->sigmoidR[2], c = par->sigmoidR[3];
+    par->tfit20 = get_sigmoid_plus_offset_time_point(0.2 * par->ampl, x0, k, a, c);
     par->chi2_sigmoid = sig_fit->GetChisquare();
     //Calculate the rise time using the 10% and 90% points of the sigmoid fit
-    par->t10 = sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.1*par->ampl-sig_pars[3])-1.)));
-    par->t90 = sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.9*par->ampl-sig_pars[3])-1.)));
+    par->t10 = get_sigmoid_plus_offset_time_point(0.1 * (par->ampl - c) + c, x0, k, a, c);
+    par->t90 = get_sigmoid_plus_offset_time_point(0.9 * (par->ampl - c) + c, x0, k, a, c);
     par->risetime = par->t90 - par->t10;
-    par->t50 = sig_pars[1] - (1./sig_pars[2])*(TMath::Log(sig_pars[0]/((0.5*par->ampl-sig_pars[3])-1.)));
-    par->risecharge = sig_fit->Integral(par->t10, par->t90) - par->risetime*sig_fit->GetParameter(3);
+    par->t50 = get_sigmoid_plus_offset_time_point(0.5 * (par->ampl - c) + c, x0, k, a, c);
+    if (isnan(par->t10) || isnan(par->t90)) {
+      par->risecharge = -9999;
+    } else {
+      par->risecharge = sig_fit->Integral(par->t10, par->t90) - par->risetime*sig_fit->GetParameter(3);
+    }
 
 
   delete sig_fit;
