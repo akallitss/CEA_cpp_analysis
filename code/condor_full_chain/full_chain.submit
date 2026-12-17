@@ -1,0 +1,44 @@
+# Full chain (.trc -> parameter tree) of one run. The output goes to a separate directory, nothing existing is overwritten.
+# Submit from this directory on lxplus, e.g.:
+#   condor_submit full_chain.submit campaign=2023_August_h4 tag=2023_August maketree=MakeTreefromRawTreePicosecAugust23 run=296 pool=3 nfiles=0
+# For a quick test: nfiles=5 disk=20GB runtime=7200
+# Defaults. "if ! defined" is needed: a plain assignment here would overwrite the values of the command line.
+if ! defined code
+  code    = /afs/cern.ch/user/a/akallits/PicoAnalysis/cpp_analysis/code
+endif
+if ! defined nfiles
+  nfiles  = 0
+endif
+# The raw and the processed tree together need about 2.2 times the size of the .trc files
+if ! defined disk
+  disk    = 290GB
+endif
+if ! defined runtime
+  runtime = 172800
+endif
+if ! defined memory
+  memory  = 2GB
+endif
+if ! defined out
+  out     = /eos/project-p/picosec/analysis/Saclay/data/$(campaign)_full_chain_test
+endif
+
+executable = run_full_chain.sh
+arguments  = $(campaign) $(tag) $(maketree) $(run) $(pool) $(out) $(nfiles)
+transfer_input_files = $(code)/Bin2Tree/bin2tree.cxx, $(code)/Bin2Tree/readLeCroyBinary.h, $(code)/Bin2Tree/makefile, \
+ $(code)/$(campaign)/MyFunctions_$(tag).C, $(code)/$(campaign)/MyFunctions_$(tag).h, $(code)/$(campaign)/RMSBaselineCalculator_$(tag).cpp, \
+ $(code)/$(campaign)/$(maketree).C, $(code)/$(campaign)/AnalyseTreePicosec_$(tag).C
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_output_files   = ""
+
+log    = log/Run$(run)_Pool$(pool)_$(ClusterId).log
+output = log/Run$(run)_Pool$(pool)_$(ClusterId).out
+error  = log/Run$(run)_Pool$(pool)_$(ClusterId).err
+
+request_cpus   = 1
+request_memory = $(memory)
+request_disk   = $(disk)
++MaxRuntime    = $(runtime)
+MY.WantOS      = "el9"
+queue
