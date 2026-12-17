@@ -284,6 +284,10 @@ int MakeTreefromRawTreePicosecJuly23(int runNo=1, int poolNo=1,  string filetype
   
   branch = intree->GetBranch("t0");
   branch->SetAddress(t0);
+  double trigOffset[4]={0.,0.,0.,0.};   /// time of the first sample with respect to the trigger [s]
+  branch = intree->GetBranch("trigOffset");   /// not in the raw trees made before December 2026
+  const bool hasTrigOffset = (branch != NULL);
+  if (hasTrigOffset) branch->SetAddress(trigOffset);
 
   branch = intree->GetBranch("gain");
   branch->SetAddress(gain);
@@ -496,6 +500,7 @@ int MakeTreefromRawTreePicosecJuly23(int runNo=1, int poolNo=1,  string filetype
   outtree->Branch("nn", &nn, "nn/l");
   // tree->Branch("date", &date, "date/C");
   outtree->Branch("t0",t0, "t0[4]/D");
+  if (hasTrigOffset) outtree->Branch("trigOffset",trigOffset, "trigOffset[4]/D");
   outtree->Branch("itrigger",&itrigger,"itrigger/I");
   double ttrig;
   outtree->Branch("ttrig",&ttrig,"ttrig/D");

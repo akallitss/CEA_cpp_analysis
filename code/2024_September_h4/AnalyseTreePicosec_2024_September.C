@@ -434,6 +434,12 @@ int AnalyseTreePicosec_2024_September(int runNo=15, int poolNo=2, int draw=0, do
 
   double Dt=0.;	
   double t0[4]={0.,0.,0.,0.};
+  /// The oscilloscope does not sample all the channels in phase: sample k of channel i is taken at k*dt + trigOffset[i], and the
+  /// difference between channels changes from event to event by up to one sampling step.
+  /// timeOffset is trigOffset relative to the first active channel [ns]. It is added to all the pulse times of the output tree,
+  /// so that the times of different channels can be compared directly.
+  double trigOffset[4]={0.,0.,0.,0.};
+  double timeOffset[4]={0.,0.,0.,0.};
   unsigned long long int epoch;
   unsigned long long int nn;
 
@@ -511,6 +517,9 @@ cout<<"________________++_________________" << endl;
   branch->SetAddress(&nn);
   branch = tree->GetBranch("t0");
   branch->SetAddress(t0);
+  branch = tree->GetBranch("trigOffset");   /// not in the trees made before December 2026: there the offset is calculated from t0
+  const bool hasTrigOffset = (branch != NULL);
+  if (hasTrigOffset) branch->SetAddress(trigOffset);
 
   branch = tree->GetBranch("ttrig");
   branch->SetAddress(&ttrig);
@@ -762,6 +771,10 @@ const int MAXTRIG=100; //maximum number of triggers per channel, i.e. npeaks
       TString bname1 = "npeaks_C"+channel1;
       TString btype1 = bname1+"/I";
       otree->Branch(bname1, &npeaks[i], btype1);
+
+      /// offset [ns] ALREADY added to the times of this channel (nan: not available, the times are not corrected)
+      TString toff_bname = "C"+channel1+"_time_offset_applied";
+      otree->Branch(toff_bname, &timeOffset[i], toff_bname + "/D");
 
       TString hitX_bname = "hitX_C"+channel1;
       TString hitY_bname = "hitY_C"+channel1;
@@ -1415,6 +1428,15 @@ const int MAXTRIG=100; //maximum number of triggers per channel, i.e. npeaks
       ///    if (eventNo<25 || eventNo>=150) {eventNo++; continue;}
 
       tree->GetEntry(eventNo);
+
+      /// t0 = trigger time - trigOffset and the trigger time is the same for all the channels, so t0 gives the same differences
+      for (int ci=0, cref=-1; ci<4; ci++) {
+        if (!active[ci]) continue;
+        if (cref<0) cref = ci;
+        if (hasTrigOffset) timeOffset[ci] = (trigOffset[ci] - trigOffset[cref])*1e9;
+        else if (t0[cref]==-1 && t0[ci]==-1) timeOffset[ci] = TMath::QuietNaN();   /// files with a single segment
+        else timeOffset[ci] = (t0[cref] - t0[ci])*1e9;
+      }
   	  //Here we are setting new rms and bsl calculation from the RMSBaselineCalculator class
   	  for (int ci=0; ci<4; ci++) {
   	  	if (!active[ci]) continue;
@@ -1832,7 +1854,8 @@ const int MAXTRIG=100; //maximum number of triggers per channel, i.e. npeaks
           if (ti<0) break;
       }
 
-      new ((*sparArr[ci])[ntrigs]) PEAKPARAM(*ppar);// only for storing the peak parameters to the output tree
+      PEAKPARAM *outpar = new ((*sparArr[ci])[ntrigs]) PEAKPARAM(*ppar);// only for storing the peak parameters to the output tree
+      if (!TMath::IsNaN(timeOffset[ci])) outpar->AddTimeOffset(timeOffset[ci]);   /// the plots below (spar) keep the time of the waveform
 
    	  AddPar(ppar,&spar[ci][ntrigs]); // this is for the output visualization plots and histograms
 ///*************************************************************

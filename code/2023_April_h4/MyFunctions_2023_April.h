@@ -112,6 +112,19 @@ public:
   PEAKPARAM() {
       Reset();
   }
+    /// Move all the times [ns] by "offset". Used to go from the time since the first sample of the channel (k*dt) to the
+    /// common time axis of the oscilloscope. Sample positions (*_pos, ttrig) and values that were not calculated do not change.
+    void AddTimeOffset(double offset) {
+      double *times[] = {&maxtime, &tfit20, &tfit20_nb, &tnaive20, &te_peak_end, &t50, &tb50, &tb10,
+                         &sigmoidF[1], &sigmoidtot[1], &sigmoidtot[4]};
+      for (double *t : times)
+        if (*t != -999.) *t += offset;
+      if (sigmoidR[1] != -999.) {   /// without the sigmoid fit t10 and t90 are sample numbers
+        sigmoidR[1] += offset;
+        t10 += offset;
+        t90 += offset;
+      }
+    }
     void Reset() {
       maxtime_pos = stime_pos = ftime_pos = e_peak_end_pos = sig_start_pos = sig_end_pos = tot_sig_end_pos = -111;
       maxtime = ampl = dampl = e_peak_end_ampl = sampl = fampl = tfit20 = tfit20_nb = tnaive20 = te_peak_end = -999.;
