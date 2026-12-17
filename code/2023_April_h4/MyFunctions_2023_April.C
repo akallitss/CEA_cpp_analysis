@@ -3477,7 +3477,7 @@ void find_start_bounds(vector<pair<double, double>>& pulse_bounds, double tint, 
 
 //    for (auto & pulse_bound : pulse_bounds) {
     for (size_t bound_i = 0; bound_i < pulse_bounds.size(); ++bound_i) {
-      auto &pulse_bound = pulse_bounds[bound_i];  // reference: the new start bound must be written back
+      auto pulse_bound = pulse_bounds[bound_i];  // copy on purpose: writing the new start back leaves too little baseline for the sigmoid fit and makes tfit20_nb worse
 
       size_t i_left = convert_x_to_index(x.data(), x.size(), pulse_bound.first);
       size_t i_right = convert_x_to_index(x.data(), x.size(), pulse_bound.second);
