@@ -129,7 +129,7 @@ int AnalyseTreePicosec_2023_August(int runNo=15, int poolNo=2, int draw=0, doubl
 
   if (runNo>MINRUN && runNo<=MAXRUN)
   {
-      sprintf(afile,"%s/tmpfile.tmp",workdirname);
+      sprintf(afile,"%s/tmpfile_AnalyseTree_Run%03d_Pool%d_%d.tmp",workdirname,runNo,poolNo,(int)gSystem->GetPid());  /// unique name: with a common one parallel jobs could read the file name of another run
       FILE *ftmp=fopen(afile,"w");
       if (ftmp == NULL)
       {
@@ -147,6 +147,7 @@ int AnalyseTreePicosec_2023_August(int runNo=15, int poolNo=2, int draw=0, doubl
       {
           cout<<command<<endl<<"returned: "<<tst<<endl;
           cout<<"Probably the tree of run No "<<runNo<<" , pool No "<<poolNo<<" was not found in directory "<<basedirname<<endl<<"Exiting..."<<endl;
+          remove(afile);
           return tst;
       }
       ftmp=fopen(afile,"r");

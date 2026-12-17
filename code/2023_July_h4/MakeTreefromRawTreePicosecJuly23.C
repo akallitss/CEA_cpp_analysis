@@ -121,7 +121,7 @@ int MakeTreefromRawTreePicosecJuly23(int runNo=1, int poolNo=1,  string filetype
   if (runNo>=MINRUN && runNo<=MAXRUN)
   {
     char afile[500]; 
-    sprintf(afile,"%s/tmpfile.tmp",workdirname);
+    sprintf(afile,"%s/tmpfile_MakeTree_Run%03d_Pool%d_%d.tmp",workdirname,runNo,poolNo,(int)gSystem->GetPid());  /// unique name: with a common one parallel jobs could read the file name of another run
     FILE *ftmp=fopen(afile,"w");
    
     if (ftmp == NULL)
@@ -142,6 +142,7 @@ int MakeTreefromRawTreePicosecJuly23(int runNo=1, int poolNo=1,  string filetype
     {
       //cout<<command<<endl<<"returned: "<<tst<<endl;
       cout<<"Probably the tree of the run "<<runNo<<" in Pool "<<poolNo<<" was not found in directory "<<datadirname<<endl<<"Exiting..."<<endl;
+      remove(afile);
       return tst;
     }
     ftmp=fopen(afile,"r");

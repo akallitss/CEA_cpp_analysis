@@ -133,7 +133,6 @@ void RMSBaselineCalculator::Process() {
     std::vector<double> baselines;
     std::vector<int> eventNumbers;
     std::vector<ULong64_t> epochs;
-    std::vector<std::vector<double>> waveforms;
 
 //    cout << "Getting event by event stats" << endl;
     Long64_t nEntries = tree->GetEntries();
@@ -153,7 +152,6 @@ void RMSBaselineCalculator::Process() {
         baselines.push_back(baseline);
         integral_rmses.push_back(integral_rms);
         rmses.push_back(rms);
-        waveforms.push_back(y_values);
         eventNumbers.push_back(eventNo);
         epochs.push_back(epoch);
     }

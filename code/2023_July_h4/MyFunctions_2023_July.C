@@ -2086,6 +2086,10 @@ bool TimeSigmoid(int maxpoints, double *arr, double dt, PEAKPARAM *par, int evNo
        delete sig_fit;
        delete sig_waveform;
        delete minimizer;
+       delete[] x;
+       delete[] y;
+       delete[] erx;
+       delete[] ery;
 
 
       // cout<<GREEN<<SigmoidfitSuccess<<endlr;
@@ -2118,6 +2122,7 @@ bool TimeSigmoidMCP(int maxpoints, double *arr, double dt, PEAKPARAM *par, int e
             par->sig_end_pos = maxpoints - 1;
           else {
             cout << RED << "Error: sig_start_pos >= maxpoints" << endlr;
+            delete minimizer;
             return false;
           }
         }
@@ -2296,6 +2301,10 @@ bool TimeSigmoidMCP(int maxpoints, double *arr, double dt, PEAKPARAM *par, int e
   delete sig_fit;
   delete sig_waveform;
   delete minimizer;
+  delete[] x;
+  delete[] y;
+  delete[] erx;
+  delete[] ery;
 
 
   return SigmoidfitSuccess;
@@ -2884,6 +2893,10 @@ bool FullSigmoid(int maxpoints, double *arr, double dt, PEAKPARAM *par, int evNo
   delete sig_fit2;
   delete sig_fittot;
   delete minimizer;
+  delete[] x;
+  delete[] y;
+  delete[] erx;
+  delete[] ery;
 
   return doubleSigmoidfitSuccess;
 
