@@ -81,6 +81,64 @@
 // }
 
 
+/// Tracks of the whole run in a compact form: only the tracks and the positions that exist are stored.
+/// An array with one TRACKDATA (6 kB) for each trigger needs 10 GB for the long runs.
+/// tracks[trigger] gives the TRACKDATA of this trigger (ntracks = 0 if it has no tracks).
+class TRACKSTORE
+{
+public:
+  struct TRACKENTRY { int previous; int srstimestamp; int tracknumber; int ntracks; int npositions; size_t first; };
+private:
+  std::vector<int> last;             /// [trigger] = last stored track of this trigger, -1 if there is none
+  std::vector<TRACKENTRY> entries;
+  std::vector<float> values;         /// for each track: chi2, 6 distnextcluster, 6 totchanextcluster, x,y,z of each position
+  TRACKDATA event;
+  int eventID;
+public:
+  TRACKSTORE(int ntriggers, int ntracks) : last(ntriggers>0?ntriggers:0,-1), event(), eventID(-1) { entries.reserve(ntracks>0?ntracks:0); }
+  void Add(int id, int tracknumber, int ntracks, int timestamp, double chi2, const std::vector<double> &dist, const std::vector<double> &charge, const std::vector<std::vector<double> > &hits)
+  {
+    if (id<0 || tracknumber<0 || tracknumber>=20) return;
+    if (id>=(int) last.size()) last.resize(id+1,-1);
+    int npositions = hits.size()<20 ? hits.size() : 20;
+    if (entries.empty()) values.reserve(entries.capacity()*(13+3*npositions));
+    TRACKENTRY e = {last[id], timestamp, tracknumber, ntracks, npositions, values.size()};
+    values.push_back(chi2);
+    for (int j=0;j<6;j++) values.push_back(dist.at(j));
+    for (int j=0;j<6;j++) values.push_back(charge.at(j));
+    for (int j=0;j<npositions;j++)
+      for (int k=0;k<3;k++) values.push_back(hits.at(j).at(k));
+    last[id] = entries.size();
+    entries.push_back(e);
+    eventID = -1;
+  }
+  const TRACKDATA &operator[](int id)
+  {
+    if (id==eventID && id>=0) return event;
+    event = TRACKDATA();
+    eventID = id;
+    if (id<0 || id>=(int) last.size() || last[id]<0) return event;
+    event.ntracks = entries[last[id]].ntracks<20 ? entries[last[id]].ntracks : 20;
+    bool done[20] = {false};
+    for (int i=last[id]; i>=0; i=entries[i].previous)   /// from the last to the first: if a track is there twice the last one counts
+    {
+      const TRACKENTRY &e = entries[i];
+      int n = e.tracknumber;
+      if (done[n]) continue;
+      done[n] = true;
+      const float *v = &values[e.first];
+      event.srstriggerctr[n] = id;
+      event.srstimestamp[n] = e.srstimestamp;
+      event.trackchi2[n] = v[0];
+      for (int j=0;j<6;j++) { event.distnextcluster[n][j] = v[1+j]; event.totchanextcluster[n][j] = v[7+j]; }
+      for (int j=0;j<e.npositions;j++)
+        for (int k=0;k<3;k++) event.hits[n][j][k] = v[13+3*j+k];
+    }
+    return event;
+  }
+  double SizeMB() const { return (last.capacity()*sizeof(int) + entries.capacity()*sizeof(TRACKENTRY) + values.capacity()*sizeof(float))/1024./1024.; }
+};
+
 int MakeTreefromRawTreePicosecJune24(int runNo=1, int poolNo=1,  string filetype = "")  ///put trigger = ChannelNo in case of external trigger
 {
   // gROOT->LoadMacro("MyFunctions.C");
@@ -492,6 +550,7 @@ int MakeTreefromRawTreePicosecJune24(int runNo=1, int poolNo=1,  string filetype
   int srsNo=-1;
   sprintf(treename,"RawDataTree");
   sprintf(treetitle,"Data tree");
+  TTree::SetMaxTreeSize(10000000000000LL);   /// 10 TB. The default is 100 GB: for longer runs ROOT would close the file and continue in a new one
   outtree = new TTree(treename,treetitle);
 
   outtree->Branch("eventNo", &evNo, "eventNo/I");
@@ -670,48 +729,20 @@ int MakeTreefromRawTreePicosecJune24(int runNo=1, int poolNo=1,  string filetype
     tracktree->GetEntry(tracktree->GetEntries()-1);
     const int maxTrackID = (srstriggerctr>0?srstriggerctr:-1);
 
-  TRACKDATA *trackcollection;
+  TRACKSTORE trackcollection(maxTrackID+1,trackTreeEntries);
 
-  if(trackingFileOK>0)
-    trackcollection = new TRACKDATA[maxTrackID+1];
-  else
-    trackcollection = new TRACKDATA[1];
-//   TRACKDATA trackcollection[maxTrackID];
-     cout <<MAGENTA<<"Allocated "<<sizeof(TRACKDATA)*(maxTrackID+1)/1024/1024<<" MB for the tracking data arrays"<<endlr;
- 
 //   cout <<"Allocated "<<sizeof(trackcollection) / 1024  <<" kB"<<endl;
 
 //   return 4;
    int detPositions=0;  
   
-   for (int i=0;i<maxTrackID+1; i++)
-   {
-       trackcollection[i].ntracks=0;
-   }
    for (int i=0;i<trackTreeEntries; i++)
    {
        tracktree->GetEntry(i);
-       int evID =  srstriggerctr;
-       trackcollection[evID].ntracks = ntracks;
-       trackcollection[evID].trackchi2[tracknumber]=trackchi2;
-       trackcollection[evID].srstriggerctr[tracknumber]=srstriggerctr;
-       trackcollection[evID].srstimestamp[tracknumber]=srstimestamp;
-       for (int j=0;j<6;j++)
-       {
-           trackcollection[evID].distnextcluster[tracknumber][j] = distnextcluster->at(j);
-           trackcollection[evID].totchanextcluster[tracknumber][j] = totchanextcluster->at(j);
-       }
+       trackcollection.Add(srstriggerctr,tracknumber,ntracks,srstimestamp,trackchi2,*distnextcluster,*totchanextcluster,*hits);
        detPositions= hits->size();
-       for(int counter=0; counter<detPositions ; counter++)
-       {
-//                     cout<<"Z of position "<<counter<<" = "<<hits->at(counter).at(2)<<endl;
-          trackcollection[evID].hits[tracknumber][counter][0] = hits->at(counter).at(0);   
-          trackcollection[evID].hits[tracknumber][counter][1] = hits->at(counter).at(1);   
-          trackcollection[evID].hits[tracknumber][counter][2] = hits->at(counter).at(2);   
-          
-       }
-
    }
+   cout <<MAGENTA<<"Allocated "<<trackcollection.SizeMB()<<" MB for the tracking data"<<endlr;
   
    int cposition[4]={-1,-1,-1,-1};
    int agoodevent=0;

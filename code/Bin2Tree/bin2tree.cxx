@@ -375,6 +375,7 @@ int main(int argc, char *argv[]){
     sprintf(treetitle,"Raw data tree");
     int bufsize = 256000*8;
 
+    TTree::SetMaxTreeSize(10000000000000LL);   /// 10 TB. The default is 100 GB: for longer runs ROOT would close the file and continue in a new one
     TTree &tree = *(new TTree(treename,treetitle));   /// owned and deleted by ofile
     int npoints;
     tree.Branch("npoints", &npoints, "npoints/I",bufsize);
